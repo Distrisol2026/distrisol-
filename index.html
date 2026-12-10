@@ -40,6 +40,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js" onerror="cdnFailed('react')"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js" onerror="cdnFailed('react-dom')"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" onerror="cdnFailed('xlsx')"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" onerror="cdnFailed('jspdf')"></script>
 </head>
 <body style="margin:0;padding:0;">
 <div id="root"><div style="font-family:sans-serif;padding:24px;color:#64737A;">Carregando...</div></div>
@@ -625,12 +626,99 @@ function PrintableReport({ title, subtitle, sections }) {
             "Gerado pelo Distrisol Admin em ",
             new Date().toLocaleString('pt-BR'))));
 }
+// Generates a real .pdf file (no print dialog needed), with the logo, so it
+// can be saved/shared directly. Same fixed filename each time = easy overwrite.
+function gerarPdfArquivo({ title, subtitle, sections, filename }) {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+        alert('Não consegui carregar o gerador de PDF (verifique a conexão com a internet). Você ainda pode usar "Imprimir / Salvar PDF".');
+        return false;
+    }
+    const limpa = (s) => String(s == null ? '' : s).replace(/\u2212/g, '-').replace(/\u2026/g, '...');
+    const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+    const margem = 15;
+    const largura = 210 - margem * 2;
+    let y = 20;
+    const garantirEspaco = (altura) => {
+        if (y + altura > 282) {
+            doc.addPage();
+            y = 20;
+        }
+    };
+    try {
+        doc.addImage(LOGO_SYMBOL, 'PNG', margem, y - 7, 11, 11);
+    }
+    catch (e) {
+        // sem logo se der algum problema com a imagem — o relatório sai igual
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(12, 51, 90);
+    doc.text(limpa(title), margem + 14, y);
+    y += 6;
+    if (subtitle) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(100);
+        doc.text(limpa(subtitle), margem + 14, y);
+    }
+    y += 10;
+    doc.setTextColor(0);
+    sections.forEach((sec) => {
+        garantirEspaco(18);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(12, 51, 90);
+        doc.text(limpa(sec.heading), margem, y);
+        y += 2;
+        doc.setDrawColor(180);
+        doc.line(margem, y, margem + largura, y);
+        y += 6;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(0);
+        if (!sec.rows || sec.rows.length === 0) {
+            doc.setTextColor(120);
+            doc.text(limpa(sec.empty || 'Nenhum registro.'), margem, y);
+            doc.setTextColor(0);
+            y += 9;
+            return;
+        }
+        sec.rows.forEach((row) => {
+            garantirEspaco(7);
+            const pesos = row.map((_, k) => (k === 0 ? 1.6 : 1));
+            const somaPesos = pesos.reduce((a, b) => a + b, 0);
+            let x = margem;
+            row.forEach((cell, k) => {
+                const colW = largura * pesos[k] / somaPesos;
+                const linhas = doc.splitTextToSize(limpa(cell), colW - 2);
+                let t = linhas[0] || '';
+                if (linhas.length > 1)
+                    t = t.slice(0, Math.max(0, t.length - 3)) + '...';
+                doc.text(t, x, y);
+                x += colW;
+            });
+            doc.setDrawColor(235);
+            doc.line(margem, y + 1.8, margem + largura, y + 1.8);
+            y += 5.5;
+        });
+        y += 7;
+    });
+    garantirEspaco(10);
+    doc.setFontSize(8);
+    doc.setTextColor(150);
+    doc.text('Gerado pelo Distrisol Admin em ' + new Date().toLocaleString('pt-BR'), margem, y);
+    doc.save(filename || 'distrisol-relatorio.pdf');
+    return true;
+}
 function ReportPreviewModal({ title, subtitle, sections, onClose }) {
-    const btn = { border: 'none', borderRadius: '999px', padding: '8px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' };
+    const btn = { border: 'none', borderRadius: '999px', padding: '8px 14px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' };
+    const nomeArquivo = String(title || 'relatorio').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() + '.pdf';
     return ReactDOM.createPortal(React.createElement("div", { className: "report-overlay", style: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 300, background: 'white', overflowY: 'auto' } },
-        React.createElement("div", { className: "report-toolbar", style: { position: 'sticky', top: 0, zIndex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '12px 16px', paddingTop: 'max(12px, env(safe-area-inset-top))', background: '#0C335A' } },
+        React.createElement("div", { className: "report-toolbar", style: { position: 'sticky', top: 0, zIndex: 1, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '12px 16px', paddingTop: 'max(12px, env(safe-area-inset-top))', background: '#0C335A' } },
             React.createElement("button", { onClick: onClose, style: { ...btn, background: 'transparent', color: '#B7E0D2', border: '1px solid #B7E0D2' } }, "Fechar"),
-            React.createElement("button", { onClick: () => window.print(), style: { ...btn, background: '#B7E0D2', color: '#0C335A' } }, "Imprimir / Salvar PDF")),
+            React.createElement("div", { style: { display: 'flex', gap: '8px' } },
+                React.createElement("button", { onClick: () => window.print(), style: { ...btn, background: 'transparent', color: '#B7E0D2', border: '1px solid #B7E0D2' } }, "Imprimir"),
+                React.createElement("button", { onClick: () => gerarPdfArquivo({ title: title, subtitle: subtitle, sections: sections, filename: nomeArquivo }), style: { ...btn, background: '#B7E0D2', color: '#0C335A' } }, "Baixar PDF"))),
         React.createElement(PrintableReport, { title: title, subtitle: subtitle, sections: sections })), document.body);
 }
 function MovimentoModal({ produtos, onClose, onSave }) {
@@ -1496,6 +1584,23 @@ function FinanceiroTab({ collection }) {
     const [prazoValor, setPrazoValor] = useState(7);
     const [prazoUnidade, setPrazoUnidade] = useState('dias');
     const [mostrarRelatorioFin, setMostrarRelatorioFin] = useState(false);
+    const [saldoBancarioFin, setSaldoBancarioFin] = useState(null);
+    useEffect(() => {
+        if (!mostrarRelatorioFin)
+            return;
+        let mounted = true;
+        (async () => {
+            try {
+                const res = await storage.get('distrisol:saldo-bancario');
+                if (mounted && res)
+                    setSaldoBancarioFin(JSON.parse(res.value));
+            }
+            catch (e) {
+                // sem saldo cadastrado — aparece como "Não informado"
+            }
+        })();
+        return () => { mounted = false; };
+    }, [mostrarRelatorioFin]);
     const [exportarPersonalizadoOpen, setExportarPersonalizadoOpen] = useState(false);
     const [exportarMesInicial, setExportarMesInicial] = useState(null);
     const templates = useCollection('distrisol:financeiro-templates');
@@ -1880,7 +1985,9 @@ function FinanceiroTab({ collection }) {
             exportarPersonalizadoOpen && React.createElement(ExportarPersonalizadoModal, { items: items, initialMes: exportarMesInicial, onClose: () => { setExportarPersonalizadoOpen(false); setExportarMesInicial(null); } }),
             mostrarRelatorioFin && React.createElement(ReportPreviewModal, { onClose: () => setMostrarRelatorioFin(false), title: "Relat\u00F3rio Financeiro \u2014 Distrisol", subtitle: `Gerado em ${formatDate(new Date().toISOString().slice(0, 10))}`, sections: [
                     { heading: 'Resumo', rows: [
-                            ['Saldo previsto', formatBRL(totalReceberPendente - totalPagarPendente)],
+                            ['Saldo bancário', saldoBancarioFin ? `${formatBRL(saldoBancarioFin.valor)} (atualizado em ${new Date(saldoBancarioFin.atualizadoEm).toLocaleDateString('pt-BR')})` : 'Não informado'],
+                            ['Saldo previsto (a receber − a pagar)', formatBRL(totalReceberPendente - totalPagarPendente)],
+                            ['Saldo projetado (bancário + a receber − a pagar)', saldoBancarioFin ? formatBRL(Number(saldoBancarioFin.valor) + totalReceberPendente - totalPagarPendente) : 'Informe o saldo bancário na Visão geral'],
                             ['A pagar (pendente)', formatBRL(totalPagarPendente)],
                             ['A receber (pendente)', formatBRL(totalReceberPendente)],
                         ] },
@@ -2775,7 +2882,8 @@ function DashboardTab({ estoque, financeiro, licitacoes, cotacoes, acordos, mark
                 " distrisol.com.br"),
             React.createElement("div", { className: "grid grid-cols-2 gap-3 mb-3" },
                 React.createElement(SummaryCard, { label: "Saldo banc\u00E1rio", value: saldoBancario === null ? '—' : mostrarValor(saldoBancario), sublabel: saldoBancarioTexto(), tone: "neutral", onClick: () => { setSaldoInput(saldoBancario === null ? '' : String(saldoBancario)); setEditandoSaldo(true); } }),
-                React.createElement(SummaryCard, { label: "Saldo previsto", value: mostrarValor(saldoPrevisto), tone: saldoPrevisto >= 0 ? 'green' : 'red' }),
+                React.createElement(SummaryCard, { label: "Saldo previsto", value: mostrarValor(saldoPrevisto), sublabel: "a receber \u2212 a pagar", tone: saldoPrevisto >= 0 ? 'green' : 'red' }),
+                React.createElement(SummaryCard, { label: "Saldo projetado", value: saldoBancario === null ? '—' : mostrarValor(saldoBancario + saldoPrevisto), sublabel: saldoBancario === null ? 'informe o saldo banc\u00E1rio' : 'banc\u00E1rio + a receber \u2212 a pagar', tone: saldoBancario === null ? 'neutral' : (saldoBancario + saldoPrevisto >= 0 ? 'green' : 'red') }),
                 React.createElement(SummaryCard, { label: "Estoque baixo", value: String(estoqueBaixo.length), tone: estoqueBaixo.length > 0 ? 'red' : 'green' }),
                 React.createElement(SummaryCard, { label: "A pagar (pendente)", value: mostrarValor(totalPagar), tone: "red" }),
                 React.createElement(SummaryCard, { label: "A receber (pendente)", value: mostrarValor(totalReceber), tone: "green" })),
@@ -2829,6 +2937,14 @@ function DashboardTab({ estoque, financeiro, licitacoes, cotacoes, acordos, mark
                     React.createElement("span", { className: "text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ml-2", style: { background: tone.bg, color: tone.color } }, mostrarValor(item.valor))));
             }))),
             mostrarRelatorio && React.createElement(ReportPreviewModal, { onClose: () => setMostrarRelatorio(false), title: "Relat\u00F3rio Geral \u2014 Distrisol", subtitle: `Gerado em ${formatDate(new Date().toISOString().slice(0, 10))}`, sections: [
+                    { heading: 'Resumo financeiro', rows: [
+                            ['Saldo bancário', saldoBancario === null ? 'Não informado' : `${formatBRL(saldoBancario)} (atualizado em ${new Date(saldoBancarioData).toLocaleDateString('pt-BR')})`],
+                            ['Saldo previsto (a receber - a pagar)', formatBRL(saldoPrevisto)],
+                            ['Saldo projetado (bancário + previsto)', saldoBancario === null ? 'Informe o saldo bancário' : formatBRL(saldoBancario + saldoPrevisto)],
+                            ['A pagar (pendente)', formatBRL(totalPagar)],
+                            ['A receber (pendente)', formatBRL(totalReceber)],
+                            ['Contas em atraso', String(atrasados.length)],
+                        ] },
                     { heading: 'Estoque com nível baixo', rows: estoqueBaixo.map((i) => [i.nome, `${i.quantidade} ${i.unidade || 'un'}`, `mínimo: ${i.estoqueMinimo || 0}`]), empty: 'Nenhum item com estoque baixo.' },
                     { heading: 'Vendas por modalidade', rows: modalidades.map((m) => [m.label, `${m.items.length} registro(s)`]) },
                     { heading: 'Documentos vencendo em 30 dias', rows: documentos.items.filter((d) => d.vencimento && diasParaVencer(d.vencimento) <= 30).map((d) => [d.nome, formatDate(d.vencimento)]), empty: 'Nenhum documento vencendo em breve.' },
